@@ -43,6 +43,11 @@ max can return nothing).
 - **One reviewer per piece of work**, model picked by the stakes. A second reviewer only on a real signal (failed
   test, disagreement, high-stakes release). "Low confidence" is not a signal.
 - Helpers are not a way to save money. Use them for size, parallel work, isolation, or bulk material.
+- Exception (tested, §2.55): a read-and-find job much bigger than one context (well over 150k tokens of material
+  that must all be read, e.g. a defect search over a whole codebase): split it and send the pieces to parallel
+  **cheap-tier** helpers, each with a part well under the cheap tier's price step (aim ~70k tokens, ~200 KB of code)
+  and its own output file; the main agent merges and spot-checks. Not mid-tier helpers: they cost the same as doing
+  it alone. Material the main agent can grep stays with the main agent.
 
 ## 3. Sessions
 - Propose a **new session** (one line, the user says yes/no) when: a task is done; the user switches to an unrelated

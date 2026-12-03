@@ -150,6 +150,21 @@ def test_size_check_flags_codex_limit(tmp_path):
     assert rep.startswith("PROBLEMS") and "32768" in rep
 
 
+def test_long_rules_file_is_a_note_not_a_problem(tmp_path):
+    rep, _ = inst(tmp_path)
+    assert rep.startswith("OK") and "advised" not in rep
+    a = (tmp_path / "AGENTS.md").read_text() + "\n".join(f"- rule {i}" for i in range(250)) + "\n"
+    (tmp_path / "AGENTS.md").write_text(a)
+    rep = S.Setup(str(tmp_path)).check()
+    assert rep.startswith("OK"), rep
+    assert "over the ~200 advised" in rep and "AGENTS.md section 8" in rep
+
+
+def test_line_note_threshold():
+    assert S.line_note("x\n" * 200, "CLAUDE.md") == ""
+    assert "201 lines" in S.line_note("x\n" * 201, "CLAUDE.md")
+
+
 def test_hermes_copy(tmp_path):
     home = tmp_path / "hh"; proj = tmp_path / "p"
     inst(proj, hosts=("hermes",), hermes_home=str(home))
@@ -808,3 +823,21 @@ def test_release_matches_newest_results():
     results = open(path).read()
     newest = max(_re.findall(r"^### 2\.(\d+) ", results, _re.M), key=int)
     assert S.RELEASE == f"2.{newest}"
+
+
+def test_linked_skill_is_never_written_or_removed(tmp_path, monkeypatch):
+    home = _fake_home(tmp_path, monkeypatch)
+    (home / ".claude").mkdir(); (home / ".codex").mkdir()
+    shared = tmp_path / "shared" / "frugal-handoff"
+    shared.mkdir(parents=True)
+    (shared / "SKILL.md").write_text("shared copy, not the kit's\n")
+    for tool in (".claude", ".codex"):
+        (home / tool / "skills").mkdir()
+        os.symlink(str(shared), str(home / tool / "skills" / "frugal-handoff"))
+    assert S.main(["setup.py", "install", "--global"]) == 0
+    assert (shared / "SKILL.md").read_text() == "shared copy, not the kit's\n"      # not written through
+    assert os.path.islink(home / ".claude" / "skills" / "frugal-handoff")
+    assert (home / ".claude" / "skills" / "frugal-delegate" / "SKILL.md").exists()   # unlinked ones still installed
+    assert S.main(["setup.py", "uninstall", "--global"]) == 0
+    assert (shared / "SKILL.md").exists()                                              # not deleted through the link
+    assert os.path.islink(home / ".claude" / "skills" / "frugal-handoff")
