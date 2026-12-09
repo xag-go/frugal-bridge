@@ -38,11 +38,12 @@ ROOT = os.path.dirname(KIT)
 sys.path.insert(0, KIT)
 import hosts as HOSTS  # noqa: E402  (kit/hosts.py: the table of agent tools)
 VERSION = "6"          # rules-block marker (changes only when the block format changes)
-RELEASE = "2.57"       # the Frugal-Bridge release: what install --global and the base compare
+RELEASE = "2.65"       # the Frugal-Bridge release: what install --global and the base compare
 START, END = "<!-- frugal-bridge:start v{v} -->", "<!-- frugal-bridge:end -->"
 START_RE = re.compile(r"<!-- frugal-bridge:start v[^>]*-->")
 BASE_END = "<!-- base-folder:end -->"
 POINTER = "@AGENTS.md"
+READS_SHARED_TOO = ("codex",)   # tools that read ~/.agents/skills besides their own skills folder
 CODEX_LIMIT = 32 * 1024     # Codex default project_doc_max_bytes
 SOFT_LIMIT = 24 * 1024
 LINE_ADVICE = 200           # Anthropic: keep a CLAUDE.md under ~200 lines (longer = more tokens, rules followed less)
@@ -1238,6 +1239,7 @@ class GlobalSetup(Setup):
             if ik in tools or ik in (r.get("copied") or {}):
                 with HOSTS.home_override(t, home):
                     self.copy_skills_for(t, r)
+        self.drop_own_copies(r, insts)
         self.drop_shared_skills(r, insts)
         self.drop_absent_rules(r, tools, insts)
         r["version"] = VERSION
@@ -1319,13 +1321,61 @@ class GlobalSetup(Setup):
             dirs = _yaml_key(ext, "skills", "external_dirs") or []
             if any(os.path.expanduser(x).rstrip("/") == os.path.expanduser(HOSTS.SHARED_SKILLS) for x in dirs):
                 s = "shared"
-        return os.path.expanduser(HOSTS.SHARED_SKILLS) if s == "shared" else HOSTS.expand(t, s)
+        shared = os.path.expanduser(HOSTS.SHARED_SKILLS)
+        if t in READS_SHARED_TOO and self.shared_serves_kit():
+            return shared      # the tool reads ~/.agents/skills too: a second copy in its own folder = each skill twice
+        return shared if s == "shared" else HOSTS.expand(t, s)
+
+    @staticmethod
+    def shared_serves_kit():
+        """True when ~/.agents/skills already holds every kit skill (a copy or a link, e.g. a base's skills/)."""
+        shared = os.path.expanduser(HOSTS.SHARED_SKILLS)
+        return all(os.path.isfile(os.path.join(shared, sk, "SKILL.md")) for sk in os.listdir(os.path.join(KIT, "skills")))
+
+    def drop_own_copies(self, r, insts):
+        """A tool that reads ~/.agents/skills too and is served there loses Frugal's earlier copies in its own folder.
+        Only files Frugal recorded (unchanged since written, or the kit's own text) go, each backed up first."""
+        shared = os.path.expanduser(HOSTS.SHARED_SKILLS)
+        written = {**(r.get("written") or {}), **(getattr(self, "written", None) or {})}
+        for ik, t, home in insts:
+            if t not in READS_SHARED_TOO:
+                continue
+            with HOSTS.home_override(t, home):
+                if self.skills_dir_for(t) != shared:
+                    continue
+                own = HOSTS.expand(t, HOSTS.H[t]["skills"])
+            for sk in sorted(os.listdir(os.path.join(KIT, "skills"))):
+                d = os.path.join(own, sk)
+                f = os.path.join(d, "SKILL.md")
+                if os.path.islink(d) or os.path.islink(f) or not os.path.isfile(f):
+                    continue
+                key = os.path.abspath(f)
+                if key not in written:
+                    self.log.append(f"kept {f}: not written by Frugal-Bridge")
+                    continue
+                cur = open(f, "rb").read()
+                if sha(cur) != written[key] and cur != open(os.path.join(KIT, "skills", sk, "SKILL.md"), "rb").read():
+                    self.log.append(f"kept {f}: you changed it")
+                    continue
+                self.backup(f); os.remove(f); written.pop(key, None)
+                (r.get("written") or {}).pop(key, None)
+                if getattr(self, "written", None):
+                    self.written.pop(key, None)
+                self.log.append(f"removed {f} ({t} reads the same skill from {shared})")
+                if not os.listdir(d):
+                    os.rmdir(d)
+            sd = r.get("skills_dirs") or []
+            if own in sd and not any(os.path.isfile(os.path.join(own, sk, "SKILL.md"))
+                                     for sk in os.listdir(os.path.join(KIT, "skills"))):
+                sd.remove(own)
 
     def copy_skills_for(self, t, r):
         """Skills once per tool: into the tool's own folder, or the shared ~/.agents/skills for a tool that reads only that."""
         d = self.skills_dir_for(t)
         if not d:
             return
+        if t in READS_SHARED_TOO and d == os.path.expanduser(HOSTS.SHARED_SKILLS):
+            return      # already served there (maybe by another kit's copies or links): never write over them
         sd = r.setdefault("skills_dirs", [])
         if d not in sd:
             sd.append(d)

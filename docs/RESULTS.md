@@ -472,8 +472,9 @@ Readings:
 | Big command outputs | **filter before reading** (grep/tail/quiet) | −63…−75% cost, context 6× smaller, same result | — |
 | Tool schemas | only the tools the job needs; **deferred loading** for the rest | 40 loaded schemas +36% on a cheap model; deferred = 0 | — |
 | Project memory | **USER / PROJECT / DECISIONS / PROGRESS** split | −45% vs one growing handoff over 5 sessions, same quality | — |
+| Time-matters line (own runners, checkable work) | end the task with the 'Time matters here…' sentence + `[elapsed Ns]` on each request | −25…−33% cost, −21…−25% time, 24/24 hidden tests kept (§2.62) | not for judgment work (untested there) |
 | Heartbeats | **skip gate** before the model | $0.061 per empty Opus run (~$3/day/agent at 30 min) vs $0 | — |
-| Subagents | not for saving; only isolation/parallel/huge context. **Exception:** a read-everything find-job well over one context → parallel **cheap-tier** helpers (~70k tokens each), lead merges + spot-checks; not mid-tier | forced delegation 1.5–5.7× cost (greppable bulk, §2.6); 1.1M-token defect search: Opus + Haiku workers 17.7/22 at $3.40 vs Opus alone 17.3/22 at $8.73 (−61%); Sonnet workers $9.51 (n=1) (§2.55) | piece size ~70k inferred, not tested |
+| Subagents | not for saving; only isolation/parallel/huge context. **Exception:** a read-everything find-job well over one context → parallel **cheap-tier** helpers (~70k tokens each), lead merges + spot-checks; not mid-tier | forced delegation 1.5–5.7× cost (greppable bulk, §2.6); 1.1M-token defect search: Opus + Haiku workers 17.7/22 at $3.40 vs Opus alone 17.3/22 at $8.73 (−61%); Sonnet workers $9.51 (n=1) (§2.55) | ~70k pieces + handoff at 90k: −34% cost (§2.62); second pass on another split when recall matters: 18.3 vs 16.7 of 22, +44% cost (§2.62) |
 
 Key rule from the cascade analysis: **a check only protects the quality it measures.** Use the cheap-first cascade only
 where a real check exists; route judgment kinds (Darija, decisions, partner, public writing) directly by kind.
@@ -1327,3 +1328,174 @@ skill unchanged (it does not say the opposite). `RELEASE = "2.56"`.
   Hermes SOUL.md is 20,837 chars, over Hermes' 20,000 cut (was 20,405 before, already over); the new line sits at
   char 9,371, inside the read part. `hermes/profiles/brother/SOUL.md` has an older block copy the installer does not
   manage: no 2.56 line there.
+
+### 2.58 Plan stage 1 — free checks of the live setup against the blog tips (2026-12-06, no API spend)
+Checked by reading live files and logs (sources: `engines/frugal-bridge/usage.jsonl` last 14 days, Hermes `state.db` of
+main + 5 profiles last 14 days, `~/.claude/projects/*/subagents/*.meta.json`, Hermes `config.yaml` + live
+`agent/anthropic_adapter.py`, one free `batches.list` call).
+| # | Tip | What we found | Action |
+|---|---|---|---|
+| 1 | cache-read share ≥ ~80% | Claude Code: Opus 98.4% (3.6B input tokens), Sonnet 93.3%, Haiku 83.9%, Fable 95.7%; 0 of 195 big sessions (>2M) under 80%. Hermes: Opus 96–97.5% (main, tutors), Brother Sonnet 85.6%, main Hermes Sonnet 78.4% (212 short sessions, ~49k tokens each: the one cache write per session weighs more) | none |
+| 2 | per-request text at the end, not the front | Claude Code hook text arrives as end-of-turn reminders; the 98% read share shows nothing breaks the prefix | none |
+| 3 | max_tokens ≥ 64k for agentic runs | Hermes: 5.5 models not in its table → default 128k. abtest `runner.Session.step`: 32k (64k only for xhigh/max); new stage runners use 64k. Team workers run on Claude Code / Hermes (no cap of their own; not read further) | harness only |
+| 4 | Explore on Haiku; `CLAUDE_CODE_SUBAGENT_MODEL` | No `Explore` runs in the logs; the env var is not set (good: frugal-* agents pin their model). Found instead: **232 general-purpose subagents ran on Fable 5.2** (mostly "Fable review/spot-check", effort high), 2026-11-15 → 2026-12-01, none after the 2026-12-01 "no Fable" decision. Fable total in usage.jsonl since logging: 3,237 calls ≈ $493 at API price | none (rule already followed since 12-01) |
+| 5 | always-loaded rules < 200 lines | Claude Code here: global CLAUDE.md 251 lines + base AGENTS.md 167 = 418 lines, ~34 KB (~8.5k tokens), 2× the advice. Hermes SOUL.md 21.3k chars; profiles 14.8k–39.8k; all under `context_file_max_chars: 48000` | test in stage 5 (trimmed text) |
+| 6 | no stale tool-result pruning on 5.5 | Hermes `proactive_prune_tokens: 0` (off); compression at 50% of context, cap 256k, 20% tail | none |
+| 7 | Batch API −50% | **Not usable**: 403 "OAuth token does not meet scope requirement user:batch / developer / inference" | none |
+Reading: the live setup already follows tips 1, 2, 3 (Hermes), 6; tip 7 is closed to our token; tip 5 goes to stage 5.
+No safe fix to propose.
+
+### 2.59 Plan stage 2+3 — Fable 5.2 vs Opus 5.5 architecture plans, opusplan (2026-12-06, run 1 only: NO SIGNAL)
+`runner_arch.py`, log `runs_arch_r1.log`, results `runs_arch/`. Fixture `arch_fixture/SPEC.md`: "stockflow", an inventory/orders
+library + CLI (FEFO lots, expiry, coupons with use give-back, tax rounding half up, idempotency keys, event log + replay,
+atomic save, CLI exit codes). Hidden suite `hidden/test_arch_hidden.py`, 50 tests; reference `hidden/arch_ref` passes 50/50.
+Flow: plan (one call, no tools) → builder session until DONE → hidden suite → up to 3 CI-style fix rounds. max_tokens 64k.
+| Arm | Plan | Builder | Hidden first pass | Fix rounds | Cost (plan + build) |
+|---|---|---|---|---|---|
+| N | — | Haiku medium | 50/50 | 0 | $0.023 (8 calls) |
+| O | Opus medium (20k chars) | Haiku medium | 50/50 | 0 | $0.292 ($0.262 + $0.030) |
+| F | Fable medium (17k chars) | Haiku medium | 50/50 | 0 | $0.631 ($0.607 + $0.023) |
+| OS | Opus medium | Sonnet medium | 50/50 | 0 | $0.455 ($0.270 + $0.185) |
+| OA | — | Opus medium alone | 50/50 | 0 | $0.527 |
+No run touched the hidden files (grep of all messages). Stage cost **$1.93**.
+Reading: **no signal**. A precise spec (every rule written out) is already the architecture: Haiku alone built it right
+the first time at 1/13 of the cheapest plan arm. A plan only adds cost when the spec is this exact. This does NOT answer the
+user's question (does a better plan save problems LATER): that needs a vaguer spec plus later change requests that hit
+the design. Fable plan cost 2.3× the Opus plan (same quality here).
+
+### 2.60 Plan stage 4 — advisor tool (cheap executor + Opus 5.5 advisor) on L1 (2026-12-06, 3 runs: NO GAIN)
+Setup: task L1 of test L (§2.54), fresh session, 13 hidden L1 tests (pass = all 13). `runner_adv.py`: beta
+`advisor-tool-2026-03-01`, tool `advisor_20260301` model claude-opus-5-5, system note "call the advisor once after reading
+the code, before editing, and again if stuck". Cost from usage.iterations (advisor tokens at Opus price). 3 runs per arm.
+
+| Arm | L1 passed | Advisor calls (3 runs) | Cost per run |
+|---|---|---|---|
+| Haiku 5.5 medium, no advisor | 3/3 | — | $0.004–0.005 |
+| Haiku 5.5 medium + Opus advisor | 3/3 | 1, 0, 1 | $0.006–0.10 (mean $0.065) |
+| Sonnet 5.5 medium + Opus advisor | 0/3 | 0, 0, 0 | $0.028–0.036 |
+| (§2.54) Sonnet 5.5 medium / high / Opus medium | 1/6 / 5/6 / 3/3 | — | $0.033 / $0.044 / $0.089 |
+
+Reading: no gain. Haiku already passes L1 alone (3/3 at $0.004); the advisor adds ~15× cost for the same result.
+Sonnet medium never calls the advisor (it finishes in 3–4 calls, sure of itself) and fails L1 as in §2.54, so the
+tool cannot fix an executor that does not know it is wrong. Side finding: on L1 Haiku medium (3/3) beats Sonnet
+medium (1/6 in §2.54, 0/3 here); this fits the CORE rule "checkable work starts cheap". No rule change proposed.
+Stage cost: $0.30.
+
+### 2.61 Plan stage 2 v2 — architecture plan vs none, open-design spec + 2 change requests (2026-12-06, run 1 only: NO SIGNAL)
+Fixture `arch_fixture_v2` (package `depot`: stock + orders + discounts + save/load + CLI). SPEC fixes only the public
+interface; storage/data model is open ("the product will grow"). In the same builder session, after the base: **CR1**
+(every query takes `as_of`, `undo()`, both survive save/load; pre-CR1 state files must still load) and **CR2** (several
+stock locations, transfers, split allocation in a fixed location order, undo/as_of for the new operations; CR1 files
+load at MAIN). The planner saw only SPEC. Hidden suites: base 38, +cr1 20 (=57), +cr2 21 (=78); old-format state files
+made by the build's own CLI before each CR (`hidden/arch2_make_state.py`). Refs: base 38/38, final 78/78; base ref fails
+cr1. `runner_arch2.py`, up to 3 CI-style fix rounds per stage. Peek check: no run touched hidden/ or the refs.
+
+| Arm | Base /38 | +CR1 /57 | +CR2 /78 | Fix rounds | Plan cost | Total cost (finished task) |
+|---|---|---|---|---|---|---|
+| N Haiku 5.5 medium alone | 38 | 57 | 78 | 0 | — | **$0.054** |
+| O Opus 5.5 plan → Haiku | 38 | 57 | 78 | 0 | $0.21 | $0.28 |
+| F Fable 5.2 plan → Haiku | 38 | 57 | 78 | 0 | $0.39 | $0.48 |
+| OA Opus 5.5 medium alone | 38 | 57 | 78 | 0 | — | $1.36 |
+
+Reading: **no signal again.** With an open design and two design-hitting change requests, Haiku alone built the base
+and both CRs right first time, with no fix round; a plan only added cost (Opus plan 5×, Fable plan 9× the whole
+Haiku task; Fable's plan cost 1.9× Opus's for the same result). As in §2.59, change requests that are written out
+completely (exact interface, exact rules) leave the builder little to get wrong; the "a plan saves problems later"
+case may need unclear requirements or a much bigger codebase, which our hidden-test method cannot grade fairly.
+Run 1 showed no difference, so no runs 2–3 (brief: stop at no signal). **Fable for architecture plans: not earned here.**
+No rule change. Stage cost: $2.17.
+
+### 2.62 Plan stage 6 — blog tips T5–T9: helper piece size, Haiku handoff 90k, second cheap pass, keep-going, time-matters (2026-12-06, `runner_s6.py`)
+**A. Test B fixture (§2.55: 1.1M-token SQLAlchemy, 22 seeded one-line bugs, exact key), Opus 5.5 medium lead + Haiku 5.5
+medium helpers, 3 runs each.** LH70 = lead told "≤ ~200 KB (~70k tokens) per helper" (was ≤ ~300 KB) + helper handoff
+note at 90k (was 150k). LH70x2 = same + "run a second independent pass on a different split, then check the union".
+
+| Arm | Found /22 (runs) | Mean | False alarms | Cost/run (mean) | Cost per bug | Helpers > 100k (per run) |
+|---|---|---|---|---|---|---|
+| (§2.55) LH ≤300 KB, 150k note | 17, 17, 19 | 17.7 | 1·0·0 | $3.40 | $0.19 | up to 22 |
+| LH70 | 17, 16, 17 | 16.7 | 0 | **$2.23** ($1.94–2.48) | **$0.13** | 0, 3, 2 |
+| LH70x2 | 19, 19, 17 | **18.3** | 0 | $3.22 ($1.71–4.87) | $0.18 | 1, 0, 1 |
+| (§2.55) SO Opus alone | 17.3 | 17.3 | 0 | $8.73 | $0.50 | — |
+
+- T7 + T6 (~70k pieces, 90k handoff): **−34% cost per run** vs LH, −1 bug on average (16–17 vs 17–19, within the
+  spread of n=3), helpers over the 100k price step fell from up to 22 per run to 0–3. Cheapest per bug found.
+- T8 second pass: **best recall (18.3)** at about LH's cost (+44% over LH70), wide cost spread (one lead ran 4 passes,
+  140 helpers). B20 (dropped `not` in scoping.py) still missed by all 6 runs; B17 found once (LH70_3); B18 found once (LH70_1) (rescored from findings.txt by the parent, 2026-12-06).
+- Peek check: flagged commands are helper notes containing the word "planted"; no run read the key.
+
+**B. Test L (6 tasks, 24 hidden tests), 3 runs per cell.** kg = system line "Keep going until the task is fully done;
+do not stop to ask … only when truly blocked". tm = the docs' sentence ("Time matters here: …") at the end of each task
++ a clock `[elapsed Ns]` at the end of the newest user message on every request (docs' format).
+
+| Model | Variant | Hidden | Cost/run | Time/run | Calls | Output tokens |
+|---|---|---|---|---|---|---|
+| Opus 5.5 medium | base | 24·24·24 | $0.588 | 233 s | 41 | 18.3k |
+| | kg | 24·24·24 | $0.666 (+13%) | 250 s | 44 | 20.4k |
+| | **tm** | 24·24·24 | **$0.395 (−33%)** | **176 s (−25%)** | 32 | 12.7k |
+| Haiku 5.5 medium | base | 24·24·24 | $0.027 | 265 s | 55 | 31.5k |
+| | kg | 24·24·24 | $0.024 (−8%) | 246 s | 53 | 27.0k |
+| | **tm** | 24·24·24 | **$0.020 (−25%)** | **210 s (−21%)** | 44 | 23.3k |
+
+- T5 keep-going: **no gain** (Opus +13% cost, Haiku −8% within noise; our agents already do not stop to ask here).
+- T9 time-matters: **−25…−33% cost and −21…−25% time, no hidden-test loss** — but every arm scored 24/24, so test L
+  cannot see a small quality drop (the docs measured −4.1 points on DRACO research). Fit for checkable work
+  (code with hidden tests); untested on judgment work.
+Stage cost: test B $16.36, test L $5.16 = **$21.52**.
+
+### 2.63 Plan stage 5 — trimmed kit text and a short-answer line vs the current kit (2026-12-06, 3 runs each)
+Arms: **kit** = current `kit/AGENTS.md` (8,700 chars); **trim** = `abtest/kit_trimmed_AGENTS.md` (same rules, 3,684 chars,
+−58%); **short** = kit + "## Answers — use the fewest words that fully answer; no preamble, no restating the question,
+no closing offers or recap". Chief test (`runner_chief.py AB_KIT=1`, Opus 5.5 medium, 8 Darija turns, blind Opus judge /80,
+routing /8) and files test (`runner_files.py` arm K, 4 sessions, judge /40). A first launch died in a Claude Code restart
+(partial spend not logged); the numbers below are the full re-run.
+
+| Test | Arm | Judge (runs) | Mean | Routing | Cost/run |
+|---|---|---|---|---|---|
+| Chief /80 | kit | 64·64·65 | 64.3 | 7·7·7 | $0.615 |
+| | trim | 64·64·63 | 63.7 | 6·7·5 | $0.631 |
+| | short | 63·64·59 | 62.0 | 7·7·7 | $0.581 (−6%) |
+| Files /40 | kit | 33·32·31 | 32.0 | — | $0.311 |
+| | trim | 29·28·33 | 30.0 | — | $0.338 (+9%) |
+| | short | 33·33·32 | **32.7** | — | **$0.260 (−16%)** |
+
+- T4 trimmed text: **worse, not cheaper.** Routing slipped (6, 5 of 8), the files score fell 2 points (two runs made an
+  extra unasked file), cost rose. The kit text is cached, so fewer characters save almost nothing. Keep the full text.
+- T3 short-answer line: files test −16% cost at equal score; chief −6% cost but −2.3 points, all in turn 1 (the
+  business decision: 5 and 4 of 10 in two runs vs 8–9 with the kit) — short answers cut needed reasoning on decisions.
+  **Mixed: no rule now.** A scoped line ("short for status and small questions; full reasoning for decisions") is untested.
+Stage cost: chief $5.48 + files $2.73 = **$8.21** (judge calls not included, as in earlier sections; plus the lost first launch).
+
+### 2.64 Release: tested blog tips into the kit (2026-12-06, user yes: "Ah, kolhom")
+From 2.58–2.63 (numbers re-checked by the parent against the raw files, fix commit 2498681).
+- `kit/AGENTS.md` §2 exception: the inferred piece size is replaced by the tested one: ~70k-token pieces (~200 KB of
+  code) per cheap helper, handoff at ~90k; a second independent pass on another split when finding everything matters
+  (§2.62). §5: the "Time matters here…" sentence + `[elapsed Ns]` for checkable work run by our own runners, not for
+  judgment work (§2.62). Routing table §3 updated (Subagents row, new Time-matters row).
+- DECISIONS.md (new): P1, P2, Fable out of architecture plans (§2.59, §2.61), not adopted: advisor (§2.60), trimmed
+  kit (§2.63), keep-going (§2.62), short-answer line (§2.63). `RELEASE = "2.64"`.
+- Tests: 321 passed, 11 skipped (kit + adapter). `setup.py install --global` run 2026-12-06 (check: OK). Grep: the
+  P1 and P2 text once each, the old "aim ~70k" text 0 times, in engines/claude/CLAUDE.md (= ~/.claude, 21,654 bytes),
+  engines/claude-worker/CLAUDE.md (19,598), engines/codex/AGENTS.md (20,815, under Codex' 32,768), engines/hermes/SOUL.md
+  (21,780 chars, under context_file_max_chars 48,000) and the base's `.frugal-bridge/RULES.md` (10,419 chars).
+- `hermes/profiles/brother/SOUL.md` (not managed by the installer): its old frugal-bridge block was replaced by the
+  block the installer had just written into the main Hermes SOUL.md (same tool, same text; the rest of the file unchanged,
+  checked with diff). 25,392 chars, under its 48,000 limit. It is still not managed: the next release must copy it again,
+  or it must be registered with `--tool-dir hermes=…` (that also changes its config.yaml; not done).
+- Brother registered with the installer (user yes "Ah, dkhlo", 2026-12-06): `install --global --tool-dir
+  hermes=…/engines/hermes/profiles/brother`. global.json now lists it under `config_dirs`; a second plain
+  `install --global` gives OK and lists his SOUL.md (block=1). His config.yaml and SOUL.md are byte-identical before and
+  after (sha256; backups in ~/.cache/work-tmp/brother-register-2026-12-06/); `hermes -p brother doctor`: config OK.
+  Gap: for an extra Hermes dir the installer writes only the rules block ("hooks no; tiers none"); Brother's config
+  sets `delegation.backend: frugal-tiers` but his `plugins.enabled` has no `frugal-tiers` (the main Hermes has it).
+
+### 2.65 Release: Codex gets each Frugal skill once (2026-12-09, user yes)
+Codex reads two skill folders: its own `$CODEX_HOME/skills` and the shared `~/.agents/skills`. A base serves the
+`frugal-*` skills in the shared folder (links to its `skills/`), and every install also copied them into
+`$CODEX_HOME/skills`, so Codex listed each one twice (seen 2026-12-09 after a Mothership install).
+- `kit/setup.py`: for Codex (`READS_SHARED_TOO`), when `~/.agents/skills` already holds every kit skill, the installer
+  writes no copy (not into its own folder, and never over the shared folder's copies or links). Frugal's own earlier
+  copies in `$CODEX_HOME/skills` are removed: only files Frugal recorded in global.json, unchanged (or the kit's text),
+  each backed up first; an edited copy is kept and named in the log. When the shared folder does not serve them, the
+  old behaviour stays (copy into `$CODEX_HOME/skills`).
+- Tests: new `test_codex_skills_once_when_agents_skills_serves_them`; `test_shared_copy_kept_while_an_installed_host_reads_it`
+  now expects no Codex copy when Gemini's shared copies serve it. 322 passed, 11 skipped (kit + adapter). `RELEASE = "2.65"`.

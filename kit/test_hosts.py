@@ -642,7 +642,7 @@ def test_shared_copy_kept_while_an_installed_host_reads_it(home, monkeypatch):
     assert install("gemini", "codex") == 0
     assert install("gemini", "codex") == 0                 # refresh: gemini still reads the shared folder
     assert (home / ".agents" / "skills" / "frugal-delegate" / "SKILL.md").exists()
-    assert (home / ".codex" / "skills" / "frugal-delegate" / "SKILL.md").exists()
+    assert not (home / ".codex" / "skills" / "frugal-delegate").exists()   # codex reads the shared copy: no second one
 
 
 def test_user_edited_shared_copy_kept(home, monkeypatch):
